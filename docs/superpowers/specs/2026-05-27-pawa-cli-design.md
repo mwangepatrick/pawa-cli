@@ -119,7 +119,7 @@ Paths are resolved in this explicit order to avoid circular dependency:
 2. If the output file already exists and `--force` is not set → exit with error code 1 and message: _"Output file already exists: <path>. Use --force to overwrite."_
 3. If images are present in the source document, they are extracted to `--images-dir`
 4. Extracted images are named `image_001.<ext>`, `image_002.<ext>`, etc. (zero-padded, preserving original format extension)
-5. Image references in the markdown are rewritten to relative paths pointing at `--images-dir`
+5. Image references in the markdown are rewritten to relative paths from the output `.md` file's directory to the extracted image files
 6. A spinner is shown during conversion (not a progress bar — conversion is not page-by-page); success panel on completion (suppressed with `--quiet`)
 
 ### Image Format Handling
@@ -136,7 +136,7 @@ Paths are resolved in this explicit order to avoid circular dependency:
 The DOCX pipeline uses **`mammoth` only** for the full conversion — including images. `python-docx` is **not** used:
 
 1. `mammoth.convert_to_html()` is called with a custom `convert_image` handler
-2. The image handler receives each embedded image as bytes + content type → writes it to `--images-dir` as `image_00N.<ext>` → returns the relative path as the `src` attribute
+2. The image handler receives each embedded image as bytes + content type → writes it to `--images-dir` as `image_001.<ext>` etc. in document order → returns the relative path from the output `.md` file's directory as the `src` attribute
 3. The resulting HTML (with local image `src` paths) is passed to `markdownify` to produce the final `.md`
 
 This keeps the pipeline single-pass and avoids dual-library coordination.
@@ -146,7 +146,13 @@ This keeps the pipeline single-pass and avoids dual-library coordination.
 1. Check if the file is password-protected → if so, exit with error: _"This PDF is password-protected. Please unlock it before converting."_
 2. Extract text + images via `pymupdf4llm.to_markdown()` — this returns markdown directly
 3. If the markdown body is empty or contains only whitespace → warn: _"This PDF appears to be a scanned image with no text layer. The output markdown will be empty."_ — still write the file but exit with code 0 (not an error, just a warning)
-4. Images embedded in the PDF are extracted separately via `fitz` (PyMuPDF) and written to `--images-dir`; their references in the markdown are rewritten to relative paths
+4. Images embedded in the PDF are extracted separately via `fitz` (PyMuPDF) and written to `--images-dir`
+5. Extraction order must be deterministic for a given input document: traverse pages in ascending page order, then images within each page in the order the library exposes them
+6. The nth markdown image reference is rewritten to the nth extracted image file, so the output is stable even when the PDF contains multiple images on a page
+7. The rewritten markdown must use relative paths from the output `.md` file's directory to the extracted image files
+8. If the number of markdown image references and extracted images does not match exactly, preserve the original unmatched content and emit a warning
+   - If there are more markdown image references than extracted images, rewrite only the references that have a corresponding extracted file and leave the remainder unchanged
+   - If there are more extracted images than markdown image references, keep the extra files and warn that they were not referenced
 
 ### Error Handling
 
@@ -266,6 +272,9 @@ Each test file covers:
 - ✅ Wrong file type → exit 1 with correct message
 - ✅ `.doc` passed to `word` → exit 1 with "save as .docx" message (pdf tests only: password-protected PDF → exit 1)
 - ✅ Scanned PDF (mock empty output) → warning + empty `.md` + exit 0
+- ✅ Image naming and link rewriting are stable for the same input
+
+Fixtures should live in `tests/fixtures/` when checked in. If a generated-fixture approach is used instead, it must be documented in the test setup and kept stable across runs.
 
 ### Running Tests
 
